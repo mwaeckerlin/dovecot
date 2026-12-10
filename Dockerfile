@@ -19,6 +19,11 @@ ENV DB_NAME       ""
 ENV HOSTNAME      ""
 ENV DOMAIN        ""
 ENV LOCAL_DOMAINS ""
+# PROXY_PROTOCOL=yes adds the PROXY listeners 10110, 10143, 10993, 10995
+# and 14190 for a HAProxy in PROXY_TRUSTED_NETWORKS. They are not
+# exposed, so `docker run -P` never publishes them (see README).
+ENV PROXY_PROTOCOL "no"
+ENV PROXY_TRUSTED_NETWORKS "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 EXPOSE 143
 EXPOSE 993
 USER root
