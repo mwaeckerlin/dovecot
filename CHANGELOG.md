@@ -1,4 +1,6 @@
-# Changelog
+- 2026-12-10 **3.5.7**
+    - The guide separates mailbox access, administration and development while retaining storage migrations, authentication settings and the documented runtime privileges.
+    - The tests build and remove the image through one script, and a push cancels the running pipeline of an earlier commit of the same branch.
 
 - 2026-10-30 **3.5.6**
     - The test of the admin sieve block measures the default case with a check that can pass: it asserted with the helper for «this block holds no such line», which demands that the block exists, while without `SIEVE_ADMIN_SCRIPT` it must not exist at all.
