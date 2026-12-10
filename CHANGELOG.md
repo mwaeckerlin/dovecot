@@ -1,3 +1,7 @@
+- 2026-12-10 **3.5.8**
+    - `PROXY_PROTOCOL=yes` opens the PROXY ports 10110, 10143, 10993, 10995 and 14190 beside the client ports 110, 143, 993, 995 and 4190. They accept a PROXY header v1 or v2 from `PROXY_TRUSTED_NETWORKS` (default `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`), so behind a HAProxy in Docker Swarm dovecot logs and limits the address of the client instead of an ingress address. A connection without header or from another address is closed without a greeting. The client ports stay without PROXY, and with the default `PROXY_PROTOCOL=no` no PROXY port is open.
+    - `tests/proxy-protocol.sh` connects with both header versions to every PROXY port, without header, from an untrusted network and to the unchanged client ports, and reads the client address in the log.
+
 - 2026-12-10 **3.5.7**
     - The guide separates mailbox access, administration and development while retaining storage migrations, authentication settings and the documented runtime privileges.
     - The tests build and remove the image through one script, and a push cancels the running pipeline of an earlier commit of the same branch.

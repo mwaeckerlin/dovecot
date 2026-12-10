@@ -30,7 +30,10 @@ Behaviour (port of the former start.sh, contract unchanged):
      /etc/dovecot/sieve. A compile error is a hard startup failure.
   6. conf.d/10-ssl.conf when /etc/letsencrypt/live/$DOMAIN/ holds
      fullchain.pem + privkey.pem.
-  7. exec dovecot -F.
+  7. conf.d/10-proxy-protocol.conf only when PROXY_PROTOCOL=yes: the
+     PROXY listeners 10110, 10143, 10993, 10995 and 14190 beside the
+     unchanged client ports, trusted from PROXY_TRUSTED_NETWORKS.
+  8. exec dovecot -F.
 
 Supports --healthcheck: TCP-probes the IMAP listener at 127.0.0.1:143.
 
@@ -77,6 +80,9 @@ constexpr const char *SIEVE_DIR = "/etc/dovecot/sieve";
 // for mailboxes — only the directory of a single user is a mailbox root.
 constexpr const char *MAIL_ROOT   = "/var/mail/domains";
 constexpr const char *SIEVE_HOMES = "/var/mail/domains/.sieve";
+// The private networks Docker and Docker Swarm take their addresses from.
+constexpr const char *PROXY_TRUSTED_NETWORKS =
+    "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 constexpr uid_t MAIL_UID = 5000;
 constexpr gid_t MAIL_GID = 5000;
 
@@ -138,6 +144,41 @@ check_size(const char *var, const std::string &v) {
   if (suffix != v.size() - 1 ||
       std::string("kMGT").find(v[suffix]) == std::string::npos)
     die_invalid(var, v);
+}
+
+// PROXY_TRUSTED_NETWORKS: comma-separated addresses or CIDR networks,
+// IPv4 or IPv6. Returns them space-separated, as dovecot reads
+// haproxy_trusted_networks; anything else refuses the start.
+std::string
+parse_networks(const char *var, const std::string &v) {
+  std::string out;
+  std::size_t start = 0;
+  while (true) {
+    const std::size_t comma = v.find(',', start);
+    std::string entry = v.substr(start, comma == std::string::npos
+                                            ? std::string::npos
+                                            : comma - start);
+    const std::size_t first = entry.find_first_not_of(' ');
+    const std::size_t last = entry.find_last_not_of(' ');
+    entry = first == std::string::npos ? "" : entry.substr(first, last - first + 1);
+    const std::size_t slash = entry.find('/');
+    const std::string address = entry.substr(0, slash);
+    unsigned char buf[sizeof(in6_addr)];
+    long max_prefix = -1;
+    if (inet_pton(AF_INET, address.c_str(), buf) == 1) max_prefix = 32;
+    else if (inet_pton(AF_INET6, address.c_str(), buf) == 1) max_prefix = 128;
+    if (max_prefix < 0) die_invalid(var, v);
+    if (slash != std::string::npos) {
+      const std::string prefix = entry.substr(slash + 1);
+      if (prefix.empty() || prefix.size() > 3 ||
+          prefix.find_first_not_of("0123456789") != std::string::npos ||
+          std::atol(prefix.c_str()) > max_prefix)
+        die_invalid(var, v);
+    }
+    out += (out.empty() ? "" : " ") + entry;
+    if (comma == std::string::npos) return out;
+    start = comma + 1;
+  }
 }
 
 void
@@ -507,6 +548,57 @@ write_ssl() {
   std::cerr << "**** TLS configured for " << domain << std::endl;
 }
 
+// A HAProxy in front of dovecot forwards each client port to the port
+// +10000 with a PROXY header v1 or v2, so dovecot logs, limits and
+// checks the address of the client instead of the proxy. A PROXY port
+// closes a connection without header or from outside the trusted
+// networks; the client ports stay as they are for the containers that
+// connect directly.
+void
+write_proxy_protocol(const std::string &networks) {
+  const fs::path conf = fs::path(CONF_D) / "10-proxy-protocol.conf";
+  if (env_or("PROXY_PROTOCOL", "no") != "yes") {
+    std::error_code ec;
+    fs::remove(conf, ec);
+    return;
+  }
+  write_file(conf,
+      "haproxy_trusted_networks = " + networks + "\n"
+      "\n"
+      "service imap-login {\n"
+      "  inet_listener imap_haproxy {\n"
+      "    port = 10143\n"
+      "    haproxy = yes\n"
+      "  }\n"
+      "  inet_listener imaps_haproxy {\n"
+      "    port = 10993\n"
+      "    ssl = yes\n"
+      "    haproxy = yes\n"
+      "  }\n"
+      "}\n"
+      "\n"
+      "service pop3-login {\n"
+      "  inet_listener pop3_haproxy {\n"
+      "    port = 10110\n"
+      "    haproxy = yes\n"
+      "  }\n"
+      "  inet_listener pop3s_haproxy {\n"
+      "    port = 10995\n"
+      "    ssl = yes\n"
+      "    haproxy = yes\n"
+      "  }\n"
+      "}\n"
+      "\n"
+      "service managesieve-login {\n"
+      "  inet_listener sieve_haproxy {\n"
+      "    port = 14190\n"
+      "    haproxy = yes\n"
+      "  }\n"
+      "}\n");
+  std::cerr << "**** PROXY protocol on 10110, 10143, 10993, 10995 and 14190,"
+            << " trusted from " << networks << std::endl;
+}
+
 // --------------------------------------------------- healthcheck ----------
 
 int
@@ -559,7 +651,13 @@ int main(int argc, char *argv[]) try {
     const std::string mode = env_or("SPAM_DELIVERY_MODE", "reject");
     if (mode != "reject" && mode != "mark" && mode != "folder")
       die_invalid("SPAM_DELIVERY_MODE", mode);
+    const std::string proxy = env_or("PROXY_PROTOCOL", "no");
+    if (proxy != "yes" && proxy != "no")
+      die_invalid("PROXY_PROTOCOL", proxy);
   }
+  const std::string proxy_networks = parse_networks(
+      "PROXY_TRUSTED_NETWORKS",
+      env_or("PROXY_TRUSTED_NETWORKS", PROXY_TRUSTED_NETWORKS));
 
   if (argc > 1 && std::string(argv[1]) == "--healthcheck")
     return tcp_probe("127.0.0.1", 143);
@@ -579,6 +677,7 @@ int main(int argc, char *argv[]) try {
   write_sieve_limits();
   write_quota();
   write_ssl();
+  write_proxy_protocol(proxy_networks);
 
   std::cerr << "**** Starting dovecot" << std::endl;
   const char *exec_argv[] = {"dovecot", "-F", nullptr};
