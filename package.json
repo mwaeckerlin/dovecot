@@ -1,12 +1,13 @@
 {
   "name": "@mwaeckerlin/dovecot",
-  "version": "1.11.2",
+  "version": "1.11.3",
   "scripts": {
     "build": "docker compose build",
     "start": "docker compose up --build --force-recreate --remove-orphans",
     "start:daemon": "docker compose up -d --build --force-recreate --remove-orphans",
     "stop": "docker compose down",
     "deploy": "docker compose push",
-    "test": "docker compose build --quiet && bash tests/image-contract.sh mwaeckerlin/dovecot"
+    "test": "docker compose build --quiet && { bash tests/image-contract.sh mwaeckerlin/dovecot; status=$?; bash tests/proxy-protocol.sh mwaeckerlin/dovecot || status=1; exit $status; }",
+    "test:proxy": "docker compose build --quiet && bash tests/proxy-protocol.sh mwaeckerlin/dovecot"
   }
 }
