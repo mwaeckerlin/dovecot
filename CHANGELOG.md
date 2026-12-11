@@ -1,4 +1,24 @@
-# Changelog
+- 2026-12-10 **3.5.8**
+    - `PROXY_PROTOCOL=yes` opens the PROXY ports 10110, 10143, 10993, 10995 and 14190 beside the client ports 110, 143, 993, 995 and 4190. They accept a PROXY header v1 or v2 from `PROXY_TRUSTED_NETWORKS` (default `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`), so behind a HAProxy in Docker Swarm dovecot logs and limits the address of the client instead of an ingress address. A connection without header or from another address is closed without a greeting. The client ports stay without PROXY, and with the default `PROXY_PROTOCOL=no` no PROXY port is open.
+    - `tests/proxy-protocol.sh` connects with both header versions to every PROXY port, without header, from an untrusted network and to the unchanged client ports, and reads the client address in the log.
+
+- 2026-12-10 **3.5.7**
+    - The guide separates mailbox access, administration and development while retaining storage migrations, authentication settings and the documented runtime privileges.
+    - The tests build and remove the image through one script, and a push cancels the running pipeline of an earlier commit of the same branch.
+
+- 2026-10-30 **3.5.6**
+    - The test of the admin sieve block measures the default case with a check that can pass: it asserted with the helper for «this block holds no such line», which demands that the block exists, while without `SIEVE_ADMIN_SCRIPT` it must not exist at all.
+
+- 2026-10-30 **3.5.5**
+    - Sieve filters take effect again. The home of a mail user held his scripts in the root of his maildir, so dovecot took the active script `.dovecot.sieve` for a mailbox, failed to open it and aborted every delivery a rule touched. The message then reached INBOX through the implicit keep and no rule of the script took effect, which looks exactly like one single filter being broken. The home now lies under `/var/mail/domains/.sieve/<domain>/<localpart>`, inside the same volume and outside the mailbox namespace, and the start moves what an older image left in the maildir root, so no user loses a filter.
+    - A webmail that showed a folder named `dovecot` with a subfolder `sieve` loses it with the same change: that entry was the script file.
+    - `SIEVE_ADMIN_SCRIPT` holds a Sieve script of the operator that runs before every user script and that the webmail cannot overwrite. It may route and file, never `reject`: a reject at delivery answers the envelope sender, which unwanted mail forges, so a rule that refuses belongs in postfix. A script that does not compile stops the start, because a filter that silently does nothing is the defect this mechanism exists to avoid.
+
+- 2026-10-23 **3.5.4**
+    - The weekly run also rebuilds the version lines 1 and 2, `mwaeckerlin/dovecot:1` and `:2`, from their branches, so they get the security fixes of their base images like the line 3; each line is tested before it is published
+
+- 2026-10-23 **3.5.3**
+    - The version line 3 is published as `mwaeckerlin/dovecot:3` from the branch `3`, on every push to it and every week from the run on master, so it gets the security fixes of its base images; it is tested before it is published
 
 - 2026-10-22 **3.5.2**
     - `DB_PORT` sets the port of the PostfixAdmin database; unset, the MySQL default port stays

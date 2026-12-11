@@ -101,6 +101,11 @@ ENV DOVECOT_ALLOW_CLEARTEXT="no"
 # Verbose auth debug logging is never a production default — set to
 # "yes" only as a deliberate diagnostics override (see README).
 ENV DOVECOT_DEBUG_AUTH="no"
+# PROXY_PROTOCOL=yes adds the PROXY listeners 10110, 10143, 10993, 10995
+# and 14190 for a HAProxy in PROXY_TRUSTED_NETWORKS. They are not
+# exposed, so `docker run -P` never publishes them (see README).
+ENV PROXY_PROTOCOL="no" \
+    PROXY_TRUSTED_NETWORKS="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 # Client-facing ports: POP3, IMAP, IMAPS, POP3S, ManageSieve. The LMTP
 # (24) and SASL (12345) listeners are internal-only — reachable for
 # postfix on the shared docker network, never to be published.

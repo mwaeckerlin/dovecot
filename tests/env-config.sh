@@ -25,8 +25,24 @@ declare -a CONTAINERS
 _pass() { PASS=$((PASS + 1)); echo "  PASS  $1"; }
 _fail() { FAIL=$((FAIL + 1)); FAILED_NAMES+=("$1"); echo "  FAIL  $1: $2"; }
 
+# Only a container that this invocation created is carried on, by its id: a
+# docker command that creates a container prints its 64-hex id as the last
+# line, anything else is a failure and removes nothing.
+_created_id() {
+    local last="${1##*$'\n'}"
+    [[ "${last}" =~ ^[0-9a-f]{64}$ ]] && CID="${last}" || CID=""
+    [[ -n "${CID}" ]]
+}
+
+# a container that cannot be removed fails the run: it would stay behind
 _cleanup() {
-    [[ ${#CONTAINERS[@]} -gt 0 ]] && docker rm -f "${CONTAINERS[@]}" > /dev/null 2>&1
+    local status=$? output
+    trap - EXIT
+    if [[ ${#CONTAINERS[@]} -gt 0 ]] && ! output=$(docker rm -f "${CONTAINERS[@]}" 2>&1); then
+        echo "FAIL  the containers ${CONTAINERS[*]} could not be removed: ${output}" >&2
+        [[ ${status} -eq 0 ]] && status=1
+    fi
+    exit "${status}"
 }
 trap _cleanup EXIT
 
@@ -43,10 +59,15 @@ _image_exists() {
 _start() {
     local name="$1" i
     shift
-    CID=$(docker run -d --pull=never --network none \
+    local output
+    if ! output=$(docker run -d --pull=never --network none \
               -e DB_HOST=postfixadmin-db -e DB_NAME=postfixadmin \
               -e DB_USER=postfixadmin -e DB_PASSWORD=test-only \
-              "$@" "${IMAGE}")
+              "$@" "${IMAGE}" 2>&1) || ! _created_id "${output}"; then
+        CID=""
+        _fail "${name}_started" "the container could not be started: ${output}"
+        return 1
+    fi
     CONTAINERS+=("${CID}")
     for i in $(seq 1 60); do
         if docker exec "${CID}" /usr/bin/init --healthcheck > /dev/null 2>&1; then
@@ -87,6 +108,17 @@ _expect_in_block() {
     fi
 }
 
+# No block of that name exists at all.
+_expect_no_block() {
+    local name="$1" head="$2" block
+    block=$(_block "${head}")
+    if [[ -z "${block}" ]]; then
+        _pass "${name}"
+    else
+        _fail "${name}" "block «${head}» exists: ${block}"
+    fi
+}
+
 # The block holds no line matching the extended regular expression.
 _expect_not_in_block() {
     local name="$1" head="$2" pattern="$3" block
@@ -119,6 +151,51 @@ if _start override \
     _expect_in_block override_db_port "mysql maildb" '^[[:space:]]*(mysql_)?port = 3307$'
     _expect_in_block override_db_ssl  "mysql maildb" '^[[:space:]]*(mysql_)?ssl = no$'
 fi
+
+# A container refuses to start when a value is wrong. The caller gets
+# the exit status of the init and the reason on stderr.
+_expect_refuses_to_start() {
+    local name="$1" reason="$2" out
+    shift 2
+    out=$(docker run --rm --pull=never --network none \
+              -e DB_HOST=postfixadmin-db -e DB_NAME=postfixadmin \
+              -e DB_USER=postfixadmin -e DB_PASSWORD=test-only \
+              "$@" "${IMAGE}" 2>&1)
+    if [[ "${out}" == *"${reason}"* ]]; then
+        _pass "${name}"
+    else
+        _fail "${name}" "started or gave another reason: ${out}"
+    fi
+}
+
+# SIEVE_ADMIN_SCRIPT: a script of the operator that runs before the
+# script of every user and survives every save in the webmail.
+if _start admin_sieve_default; then
+    _expect_no_block admin_sieve_default_absent "sieve_script admin-before"
+fi
+
+if _start admin_sieve \
+       -e SIEVE_ADMIN_SCRIPT='require ["fileinto"];
+if header :contains "From" "newsletter@example.com" {
+    fileinto "Junk";
+    stop;
+}'; then
+    _expect_in_block admin_sieve_type "sieve_script admin-before" \
+        '^[[:space:]]*type = before$'
+    _expect_in_block admin_sieve_path "sieve_script admin-before" \
+        '^[[:space:]]*path = /etc/dovecot/sieve/admin-before\.sieve$'
+fi
+
+# A script that does not compile is a filter that silently does
+# nothing, which is the defect this mechanism exists to avoid.
+_expect_refuses_to_start admin_sieve_syntax "does not compile" \
+    -e SIEVE_ADMIN_SCRIPT='if header :contains "From" {'
+
+# `reject` at delivery time answers the address in MAIL FROM, which
+# unwanted mail forges.
+_expect_refuses_to_start admin_sieve_no_reject "contains \`reject\`" \
+    -e SIEVE_ADMIN_SCRIPT='require ["reject"];
+reject "go away";'
 
 echo ""
 echo "==> Environment contract results: ${PASS} passed, ${FAIL} failed"

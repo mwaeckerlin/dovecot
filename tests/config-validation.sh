@@ -83,6 +83,12 @@ _reject db_port_range         DB_PORT     "70000"
 _reject db_ssl_bad            DB_SSL      "required"
 _reject userip_bad            DOVECOT_MAX_USERIP_CONNECTIONS "1000; x"
 _reject sieve_userip_zero     DOVECOT_SIEVE_MAX_USERIP_CONNECTIONS "0"
+_reject proxy_protocol_bad    PROXY_PROTOCOL "on"
+_reject proxy_networks_injection PROXY_TRUSTED_NETWORKS $'10.0.0.0/8\nssl = no'
+_reject proxy_networks_prefix PROXY_TRUSTED_NETWORKS "10.0.0.0/33"
+_reject proxy_networks_name   PROXY_TRUSTED_NETWORKS "haproxy.example.com"
+_reject proxy_networks_empty_entry PROXY_TRUSTED_NETWORKS "10.0.0.0/8,"
+_reject proxy_networks_spaces PROXY_TRUSTED_NETWORKS "10.0.0.0/8 172.16.0.0/12"
 
 _accept defaults
 _accept explicit_values \
@@ -100,7 +106,12 @@ _accept explicit_values \
     -e DOVECOT_ALLOW_CLEARTEXT=no \
     -e DOVECOT_DEBUG_AUTH=no \
     -e DOVECOT_QUOTA=no \
-    -e SPAM_DELIVERY_MODE=reject
+    -e SPAM_DELIVERY_MODE=reject \
+    -e PROXY_PROTOCOL=no \
+    -e PROXY_TRUSTED_NETWORKS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+_accept proxy_values \
+    -e PROXY_PROTOCOL=yes \
+    -e "PROXY_TRUSTED_NETWORKS=10.0.0.0/8, 2001:db8::/32,192.0.2.7"
 
 echo ""
 echo "==> Config validation results: ${PASS} passed, ${FAIL} failed"
